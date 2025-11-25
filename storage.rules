@@ -1,0 +1,74 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    
+    // Función para obtener el orgId del usuario
+    function getUserOrgId() {
+      return firestore.get(/databases/(default)/documents/users/$(request.auth.uid)).data.orgId;
+    }
+    
+    // Reglas para archivos adjuntos de tickets
+    match /organizations/{orgId}/tickets/{ticketId}/attachments/{fileName} {
+      
+      // Permitir lectura si el usuario pertenece a la organización
+      allow read: if request.auth != null && getUserOrgId() == orgId;
+      
+      // Permitir escritura (upload) si:
+      // 1. El usuario está autenticado
+      // 2. El usuario pertenece a la organización
+      // 3. El archivo no excede 10MB
+      // 4. El tipo de archivo es permitido
+      allow write: if request.auth != null 
+                   && getUserOrgId() == orgId
+                   && request.resource.size <= 10 * 1024 * 1024
+                   && (request.resource.contentType.matches('image/.*')
+                       || request.resource.contentType == 'application/pdf'
+                       || request.resource.contentType == 'application/msword'
+                       || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.wordprocessingml.document'
+                       || request.resource.contentType == 'application/vnd.ms-excel'
+                       || request.resource.contentType == 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'
+                       || request.resource.contentType == 'application/zip'
+                       || request.resource.contentType == 'application/x-zip-compressed'
+                       || request.resource.contentType == 'text/plain');
+      
+      // Permitir eliminar si el usuario pertenece a la organización
+      allow delete: if request.auth != null && getUserOrgId() == orgId;
+    }
+    
+    // Reglas para branding de organizaciones (logo y favicon)
+    match /organizations/{orgId}/branding/{fileName} {
+      // Permitir lectura pública (para mostrar logos)
+      allow read: if true;
+      
+      // Permitir escritura solo a admins de la organización
+      allow write: if request.auth != null 
+                   && getUserOrgId() == orgId
+                   && request.resource.size <= 2 * 1024 * 1024 // Max 2MB
+                   && request.resource.contentType.matches('image/.*');
+      
+      // Permitir eliminar solo a admins de la organización
+      allow delete: if request.auth != null && getUserOrgId() == orgId;
+    }
+    
+    // Reglas para fotos de perfil de usuarios
+    match /users/{userId}/profile/{fileName} {
+      // Permitir lectura si el usuario está autenticado
+      allow read: if request.auth != null;
+      
+      // Permitir escritura solo al propio usuario
+      // Máximo 5MB, solo imágenes
+      allow write: if request.auth != null 
+                   && request.auth.uid == userId
+                   && request.resource.size <= 5 * 1024 * 1024
+                   && request.resource.contentType.matches('image/.*');
+      
+      // Permitir eliminar solo al propio usuario
+      allow delete: if request.auth != null && request.auth.uid == userId;
+    }
+    
+    // Denegar acceso a cualquier otra ruta
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+  }
+}

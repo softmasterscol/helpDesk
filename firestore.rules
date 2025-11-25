@@ -1,0 +1,77 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Función para obtener el rol del usuario
+    function getUserRole() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role;
+    }
+
+    // Función para obtener el orgId del usuario
+    function getUserOrgId() {
+      return get(/databases/$(database)/documents/users/$(request.auth.uid)).data.orgId;
+    }
+
+    // Reglas para Usuarios
+    match /users/{userId} {
+      // Permitir leer: propio perfil O usuarios de la misma organización
+      allow read: if request.auth.uid == userId ||
+                   (request.auth != null && resource.data.orgId == getUserOrgId());
+      // Permitir actualizar el propio perfil o si eres Admin de la misma org
+      allow update: if request.auth.uid == userId ||
+                     (request.auth != null && getUserRole() == 'Admin' && resource.data.orgId == getUserOrgId());
+      allow create, delete: if false;
+    }
+
+    // Reglas para Organizaciones
+    match /organizations/{orgId} {
+      // Permitir lectura pública para branding (login page)
+      allow read: if true;
+      allow update: if request.auth != null && getUserOrgId() == orgId;
+      allow create, delete: if false;
+    }
+
+    // Reglas para Tickets y Comentarios
+    match /tickets/{ticketId} {
+      allow read, create, update: if request.auth != null &&
+                                   (resource == null ? request.resource.data.orgId == getUserOrgId()
+                                                    : resource.data.orgId == getUserOrgId());
+      allow delete: if false;
+
+      match /comments/{commentId} {
+        allow read, create: if request.auth != null &&
+                            get(/databases/$(database)/documents/tickets/$(ticketId)).data.orgId == getUserOrgId();
+        allow update, delete: if false;
+      }
+    }
+
+    // Reglas para Base de Conocimientos
+    match /kb_articles/{articleId} {
+      allow read: if request.auth != null && 
+                   (resource == null || resource.data.orgId == getUserOrgId());
+      allow create: if request.auth != null && request.resource.data.orgId == getUserOrgId();
+      allow update: if request.auth != null && 
+                     resource.data.orgId == getUserOrgId() &&
+                     request.resource.data.orgId == getUserOrgId();
+      allow delete: if request.auth != null && 
+                     resource.data.orgId == getUserOrgId() &&
+                     (getUserRole() == 'Admin' || getUserRole() == 'Agente');
+    }
+
+    // Reglas para Notificaciones
+    match /notifications/{notificationId} {
+      allow read: if request.auth != null 
+                  && resource.data.userId == request.auth.uid;
+      
+      allow create: if request.auth != null 
+                    && request.resource.data.orgId == getUserOrgId();
+      
+      allow update: if request.auth != null 
+                    && resource.data.userId == request.auth.uid
+                    && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read']);
+      
+      allow delete: if request.auth != null 
+                    && resource.data.userId == request.auth.uid;
+    }
+  }
+}
