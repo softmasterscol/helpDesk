@@ -4,18 +4,8 @@ import { useAuth } from '../context/AuthContext';
 import { useOrg } from '../context/OrgContext';
 import { useNavigate } from 'react-router-dom';
 import {
-  Box,
-  Drawer,
-  AppBar,
-  Toolbar,
-  Typography,
-  List,
-  ListItem,
-  ListItemButton,
-  ListItemIcon,
-  ListItemText,
-  CssBaseline,
-  Button
+  Box, Drawer, AppBar, Toolbar, Typography, List, ListItem, 
+  ListItemButton, ListItemIcon, ListItemText, CssBaseline, Button
 } from '@mui/material';
 
 // Iconos
@@ -24,9 +14,11 @@ import BarChartIcon from '@mui/icons-material/BarChart';
 import PersonIcon from '@mui/icons-material/Person';
 import SettingsIcon from '@mui/icons-material/Settings';
 import MenuBookIcon from '@mui/icons-material/MenuBook';
+import AccountTreeIcon from '@mui/icons-material/AccountTree';
 
-// Componente de notificaciones
+// Componentes
 import NotificationCenter from './NotificationCenter';
+import ChatWidget from './ChatWidget'; // <--- NUEVO IMPORT
 
 const drawerWidth = 240;
 
@@ -35,7 +27,7 @@ const Layout = ({ children }) => {
   const { orgData } = useOrg();
   const navigate = useNavigate();
 
-  // Actualizar favicon dinámicamente
+  // Actualizar favicon y título
   useEffect(() => {
     if (orgData?.branding?.faviconUrl) {
       const link = document.querySelector("link[rel*='icon']") || document.createElement('link');
@@ -44,27 +36,17 @@ const Layout = ({ children }) => {
       link.href = orgData.branding.faviconUrl;
       document.getElementsByTagName('head')[0].appendChild(link);
     }
-  }, [orgData?.branding?.faviconUrl]);
-
-  // Actualizar título de la página
-  useEffect(() => {
-    if (orgData?.branding?.appName) {
-      document.title = orgData.branding.appName;
-    } else if (orgData?.name) {
-      document.title = orgData.name;
-    }
-  }, [orgData?.branding?.appName, orgData?.name]);
+    if (orgData?.branding?.appName) document.title = orgData.branding.appName;
+    else if (orgData?.name) document.title = orgData.name;
+  }, [orgData]);
 
   const handleLogout = async () => {
-    try {
-      await logout();
-    } catch (error) {
-      console.error("Error al cerrar sesión", error);
-    }
+    try { await logout(); } catch (error) { console.error(error); }
   };
 
   const menuItems = [
     { text: 'Dashboard', icon: <DashboardIcon />, path: '/dashboard' },
+    { text: 'Mapa de Red', icon: <AccountTreeIcon />, path: '/mapa' },
     { text: 'Reportes', icon: <BarChartIcon />, path: '/reports' },
     { text: 'Base de Conocimientos', icon: <MenuBookIcon />, path: '/kb' },
     { text: 'Mi Perfil', icon: <PersonIcon />, path: '/profile' },
@@ -75,68 +57,31 @@ const Layout = ({ children }) => {
     <Box sx={{ display: 'flex' }}>
       <CssBaseline />
 
-      {/* BARRA SUPERIOR */}
-      <AppBar
-        position="fixed"
-        sx={{
-          width: `calc(100% - ${drawerWidth}px)`,
-          ml: `${drawerWidth}px`,
-          zIndex: (theme) => theme.zIndex.drawer + 1,
-        }}
-      >
+      {/* App Bar */}
+      <AppBar position="fixed" sx={{ width: `calc(100% - ${drawerWidth}px)`, ml: `${drawerWidth}px`, zIndex: (theme) => theme.zIndex.drawer + 1 }}>
         <Toolbar>
           <Box sx={{ flexGrow: 1, display: 'flex', alignItems: 'center', gap: 2 }}>
             {orgData?.branding?.logoUrl ? (
-              <img
-                src={orgData.branding.logoUrl}
-                alt="Logo"
-                style={{
-                  height: '40px',
-                  width: '40px',
-                  objectFit: 'cover',
-                  borderRadius: '50%',
-                  padding: '2px',
-                  backgroundColor: 'rgba(255, 255, 255, 0.1)'
-                }}
-              />
+              <img src={orgData.branding.logoUrl} alt="Logo" style={{ height: '40px', width: '40px', objectFit: 'cover', borderRadius: '50%', padding: '2px', backgroundColor: 'rgba(255,255,255,0.1)' }} />
             ) : (
-              <Typography variant="h6" noWrap component="div">
-                {orgData?.branding?.appName || orgData?.name || 'HelpDesk'}
-              </Typography>
+              <Typography variant="h6" noWrap>{orgData?.branding?.appName || orgData?.name || 'HelpDesk'}</Typography>
             )}
           </Box>
-          <Typography variant="body2" sx={{ mr: 2 }}>
-            {currentUser.email} ({userRole})
-          </Typography>
+          <Typography variant="body2" sx={{ mr: 2 }}>{currentUser.email} ({userRole})</Typography>
           <NotificationCenter />
-          <Button color="inherit" onClick={handleLogout}>
-            Cerrar Sesión
-          </Button>
+          <Button color="inherit" onClick={handleLogout}>Cerrar Sesión</Button>
         </Toolbar>
       </AppBar>
 
-      {/* BARRA LATERAL */}
-      <Drawer
-        variant="permanent"
-        anchor="left"
-        sx={{
-          width: drawerWidth,
-          flexShrink: 0,
-          '& .MuiDrawer-paper': {
-            width: drawerWidth,
-            boxSizing: 'border-box',
-          },
-        }}
-      >
+      {/* Drawer */}
+      <Drawer variant="permanent" anchor="left" sx={{ width: drawerWidth, flexShrink: 0, '& .MuiDrawer-paper': { width: drawerWidth, boxSizing: 'border-box' } }}>
         <Toolbar />
         <Box sx={{ overflow: 'auto' }}>
           <List>
             {menuItems.map((item) => (
               <ListItem key={item.text} disablePadding>
                 <ListItemButton onClick={() => navigate(item.path)}>
-                  <ListItemIcon>
-                    {item.icon}
-                  </ListItemIcon>
+                  <ListItemIcon>{item.icon}</ListItemIcon>
                   <ListItemText primary={item.text} />
                 </ListItemButton>
               </ListItem>
@@ -145,23 +90,17 @@ const Layout = ({ children }) => {
         </Box>
       </Drawer>
 
-      {/* CONTENIDO PRINCIPAL */}
-      <Box
-        component="main"
-        sx={{
-          flexGrow: 1,
-          bgcolor: 'background.default',
-          p: 3
-        }}
-      >
+      {/* Contenido Principal */}
+      <Box component="main" sx={{ flexGrow: 1, bgcolor: 'background.default', p: 3 }}>
         <Toolbar />
         {children}
+        
+        {/* --- AQUÍ ESTÁ EL CHATBOT --- */}
+        <ChatWidget /> 
+        {/* -------------------------- */}
 
-        {/* Footer */}
         <Box sx={{ mt: 4, pt: 3, borderTop: '1px solid #e0e0e0', textAlign: 'center' }}>
-          <Typography variant="body2" color="text.secondary">
-            © {new Date().getFullYear()} Derechos Reservados por Softmasterscol - Ingeniero Jorge Rincón
-          </Typography>
+          <Typography variant="body2" color="text.secondary">© {new Date().getFullYear()} Derechos Reservados por Softmasterscol</Typography>
         </Box>
       </Box>
     </Box>

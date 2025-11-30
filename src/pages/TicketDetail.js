@@ -7,47 +7,53 @@ import {
   addCommentToTicket,
   getCommentsListener,
   assignTicketToAgent,
-  getAgentsByOrgId
+  getAgentsByOrgId,
+  updateTicketSentiment 
 } from '../services/ticketService';
 import { uploadMultipleFiles } from '../services/fileService';
 import { useAuth } from '../context/AuthContext';
 
-// Componentes personalizados
+// Servicios IA
+import { sugerirRespuesta, analizarSentimiento } from '../services/aiService';
+
+// Componentes y MUI
 import { FileAttachmentList } from '../components/FileAttachment';
 import FileUpload from '../components/FileUpload';
-
-// Imports de MUI
 import {
   Container, Typography, Box, CircularProgress, Alert, Paper,
   Button, Select, MenuItem, FormControl, InputLabel,
-  TextField, List, ListItem, ListItemText, Divider, LinearProgress
+  TextField, List, ListItem, ListItemText, Divider, LinearProgress, Chip
 } from '@mui/material';
+import PsychologyIcon from '@mui/icons-material/Psychology'; // Icono de cerebro
 
 const TicketDetail = () => {
   const { ticketId } = useParams();
   const { currentUser, userRole } = useAuth();
 
-  // Estados del Ticket
+  // Estados Generales
   const [ticket, setTicket] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [estado, setEstado] = useState('');
 
-  // Estados para Comentarios
+  // Estados Comentarios
   const [comments, setComments] = useState([]);
   const [newComment, setNewComment] = useState("");
   const [commentLoading, setCommentLoading] = useState(false);
   const [commentError, setCommentError] = useState("");
-
-  // Estados para archivos adjuntos en comentarios
   const [selectedCommentFiles, setSelectedCommentFiles] = useState([]);
   const [uploadProgress, setUploadProgress] = useState(0);
 
-  // Estados para Asignación
+  // Estados IA
+  const [aiLoading, setAiLoading] = useState(false);
+  const [sentimiento, setSentimiento] = useState(null);
+  const [analizandoSentimiento, setAnalizandoSentimiento] = useState(false); // Estado para carga manual
+
+  // Estados Asignación
   const [agents, setAgents] = useState([]);
   const [selectedAgent, setSelectedAgent] = useState("");
 
-  // useEffect para cargar el TICKET
+  // Carga del Ticket
   useEffect(() => {
     if (!currentUser) return;
     const fetchTicket = async () => {
@@ -58,6 +64,11 @@ const TicketDetail = () => {
         setEstado(data.estado);
         setSelectedAgent(data.asignadoA || "");
         setError('');
+
+        // Si ya tiene sentimiento guardado, lo mostramos
+        if (data.sentimiento) {
+          setSentimiento(data.sentimiento);
+        }
       } catch (err) {
         setError(err.message);
       }
@@ -66,343 +77,212 @@ const TicketDetail = () => {
     fetchTicket();
   }, [ticketId, currentUser]);
 
-  // useEffect para cargar agentes (solo Admin)
+  // Carga agentes y comentarios
   useEffect(() => {
     const loadAgents = async () => {
       if (userRole === 'Admin' && currentUser?.orgId) {
         try {
           const fetchedAgents = await getAgentsByOrgId(currentUser.orgId);
           setAgents(fetchedAgents);
-        } catch (error) {
-          console.error("Error al cargar agentes:", error);
-        }
+        } catch (error) { console.error(error); }
       }
     };
     loadAgents();
   }, [userRole, currentUser]);
 
-  // useEffect para cargar los COMENTARIOS
   useEffect(() => {
     try {
-      const unsubscribe = getCommentsListener(ticketId, (fetchedComments) => {
-        setComments(fetchedComments);
-      });
+      const unsubscribe = getCommentsListener(ticketId, setComments);
       return () => unsubscribe();
-    } catch (error) {
-      console.error(error);
-      setCommentError("No se pudieron cargar los comentarios.");
-    }
+    } catch (error) { setCommentError("Error cargando comentarios."); }
   }, [ticketId]);
 
-  // Manejar cambio de estado del TICKET
+  // --- FUNCIÓN MANUAL: Analizar Sentimiento al dar clic ---
+  const handleAnalizarSentimiento = async () => {
+    if (!ticket?.descripcion) return;
+    setAnalizandoSentimiento(true);
+    try {
+      const resultado = await analizarSentimiento(ticket.descripcion);
+      setSentimiento(resultado);
+      // Guardamos en BD para el futuro
+      await updateTicketSentiment(ticketId, resultado);
+    } catch (error) {
+      console.error("Error analizando sentimiento", error);
+    }
+    setAnalizandoSentimiento(false);
+  };
+
+  // Manejadores
   const handleStatusChange = async () => {
     try {
       await updateTicketStatus(ticketId, estado);
-      setTicket({ ...ticket, estado: estado });
+      setTicket({ ...ticket, estado });
       alert("¡Estado actualizado!");
-    } catch (err) {
-      alert("Error al actualizar el estado.");
-    }
+    } catch (err) { alert("Error al actualizar estado."); }
   };
 
-  // Manejar envío de nuevo COMENTARIO con archivos adjuntos
+  const generarSugerenciaIA = async () => {
+    if (!ticket) return;
+    setAiLoading(true);
+    setCommentError("");
+    try {
+      const sugerencia = await sugerirRespuesta(ticket.descripcion, ticket.emailCreador);
+      setNewComment(sugerencia);
+    } catch (error) {
+      setCommentError("No se pudo generar la sugerencia.");
+    }
+    setAiLoading(false);
+  };
+
   const handleAddComment = async (e) => {
     e.preventDefault();
-    if (newComment.trim() === "") {
-      setCommentError("El comentario no puede estar vacío.");
-      return;
-    }
+    if (newComment.trim() === "") { setCommentError("Comentario vacío."); return; }
     setCommentLoading(true);
     setCommentError("");
-
     try {
       let attachments = [];
-
-      // Si hay archivos, subirlos primero
       if (selectedCommentFiles.length > 0) {
         try {
-          attachments = await uploadMultipleFiles(
-            selectedCommentFiles,
-            ticketId,
-            currentUser.orgId,
-            (progress) => setUploadProgress(progress)
-          );
-          console.log('Archivos subidos en comentario:', attachments);
-        } catch (uploadError) {
-          console.error('Error al subir archivos:', uploadError);
-          setCommentError('Error al subir algunos archivos, pero el comentario se enviará');
-        }
+          attachments = await uploadMultipleFiles(selectedCommentFiles, ticketId, currentUser.orgId, p => setUploadProgress(p));
+        } catch (uErr) { setCommentError('Error al subir archivos.'); }
       }
-
-      // Agregar comentario con o sin archivos
       await addCommentToTicket(ticketId, newComment, currentUser, attachments);
-      setNewComment(""); // Limpiamos el campo
-      setSelectedCommentFiles([]); // Limpiamos archivos seleccionados
-      setUploadProgress(0);
-    } catch (error) {
-      console.error(error);
-      setCommentError("Error al enviar el comentario.");
-    }
+      setNewComment(""); setSelectedCommentFiles([]); setUploadProgress(0);
+    } catch (error) { setCommentError("Error al enviar comentario."); }
     setCommentLoading(false);
   };
 
-  // Manejar asignación de agente
   const handleAssignAgent = async () => {
-    if (!selectedAgent) {
-      alert("Selecciona un agente.");
-      return;
-    }
+    if (!selectedAgent) { alert("Selecciona agente."); return; }
     try {
       const agent = agents.find(a => a.id === selectedAgent);
       if (agent) {
         await assignTicketToAgent(ticketId, agent.id, agent.email);
         setTicket({ ...ticket, asignadoA: agent.id, asignadoEmail: agent.email });
-        alert("Ticket asignado exitosamente.");
+        alert("Asignado exitosamente.");
       }
-    } catch (error) {
-      console.error(error);
-      alert("Error al asignar el ticket.");
-    }
+    } catch (e) { alert("Error al asignar."); }
   };
 
-  if (loading) {
-    return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 5 }}><CircularProgress /></Box>;
-  }
-  if (error) {
-    return <Alert severity="error">{error}</Alert>;
-  }
-  if (!ticket) {
-    return <Alert severity="info">No se encontró el ticket.</Alert>;
-  }
+  if (loading) return <Box sx={{ display: 'flex', justifyContent: 'center', mt: 5 }}><CircularProgress /></Box>;
+  if (error) return <Alert severity="error">{error}</Alert>;
+  if (!ticket) return <Alert severity="info">Ticket no encontrado.</Alert>;
 
-  const fechaCreacion = ticket.creadoEn
-    ? new Date(ticket.creadoEn.seconds * 1000).toLocaleString()
-    : 'N/A';
+  const fechaCreacion = ticket.creadoEn ? new Date(ticket.creadoEn.seconds * 1000).toLocaleString() : 'N/A';
 
   return (
     <Container maxWidth="md">
-
-      {/* Sección Detalles del Ticket */}
       <Paper sx={{ p: 4 }}>
-        <Typography variant="h4" gutterBottom>
-          Asunto: {ticket.asunto}
-        </Typography>
-
+        <Typography variant="h4" gutterBottom>Asunto: {ticket.asunto}</Typography>
         <Typography variant="body1" sx={{ mt: 2, whiteSpace: 'pre-wrap' }}>
-          <strong>Descripción:</strong><br />
-          {ticket.descripcion}
+          <strong>Descripción:</strong><br />{ticket.descripcion}
         </Typography>
 
-        {/* Archivos adjuntos del ticket */}
-        {ticket.attachments && ticket.attachments.length > 0 && (
-          <FileAttachmentList
-            attachments={ticket.attachments}
-            title="Archivos Adjuntos del Ticket"
-          />
-        )}
+        {ticket.attachments?.length > 0 && <FileAttachmentList attachments={ticket.attachments} title="Adjuntos" />}
 
         <Box sx={{ mt: 3, p: 2, bgcolor: '#f4f4f4', borderRadius: 1 }}>
-          <Typography variant="subtitle2">
-            Creado por: {ticket.emailCreador}
-          </Typography>
-          <Typography variant="subtitle2">
-            Fecha: {fechaCreacion}
-          </Typography>
-          <Typography variant="subtitle2">
-            Prioridad: {ticket.prioridad || 'N/A'}
-          </Typography>
-          <Typography variant="subtitle2">
-            Categoría: {ticket.categoria || 'N/A'}
-          </Typography>
-          <Typography variant="subtitle2">
-            Asignado a: {ticket.asignadoEmail || 'No asignado'}
-          </Typography>
+          <Typography variant="subtitle2">Creado por: {ticket.emailCreador}</Typography>
+          <Typography variant="subtitle2">Fecha: {fechaCreacion}</Typography>
+          <Typography variant="subtitle2">Prioridad: {ticket.prioridad || 'N/A'}</Typography>
 
-          {/* SLA Info */}
+          {/* --- AQUÍ ESTÁ EL BOTÓN NUEVO --- */}
+          <Box sx={{ mt: 1, display: 'flex', alignItems: 'center', gap: 1 }}>
+            <Typography variant="subtitle2"><strong>Humor del Cliente:</strong></Typography>
+            
+            {sentimiento ? (
+              // Si ya lo calculamos, mostramos el resultado
+              <Chip 
+                label={sentimiento === 'NEGATIVO' ? "😡 ENOJADO / URGENTE" : sentimiento === 'POSITIVO' ? "😊 FELIZ" : "😐 NEUTRAL"} 
+                color={sentimiento === 'NEGATIVO' ? "error" : sentimiento === 'POSITIVO' ? "success" : "default"}
+                size="small" variant="filled"
+              />
+            ) : (
+              // Si NO, mostramos el botón para calcularlo
+              <Button 
+                variant="outlined" 
+                size="small" 
+                onClick={handleAnalizarSentimiento}
+                disabled={analizandoSentimiento}
+                startIcon={analizandoSentimiento ? <CircularProgress size={16} /> : <PsychologyIcon />}
+                sx={{ ml: 1, textTransform: 'none', fontSize: '0.8rem' }}
+              >
+                {analizandoSentimiento ? "Analizando..." : "Analizar con IA"}
+              </Button>
+            )}
+          </Box>
+          {/* ------------------------------- */}
+
+          <Typography variant="subtitle2">Categoría: {ticket.categoria || 'N/A'}</Typography>
+          <Typography variant="subtitle2">Asignado a: {ticket.asignadoEmail || 'No asignado'}</Typography>
+          
           {ticket.fechaVencimiento && ticket.estado !== 'Cerrado' && (
-            <>
-              <Divider sx={{ my: 1 }} />
-              <Typography variant="subtitle2" color="text.secondary">
-                Vence: {ticket.fechaVencimiento.toDate ? ticket.fechaVencimiento.toDate().toLocaleString() : new Date(ticket.fechaVencimiento).toLocaleString()}
-              </Typography>
-              <Typography variant="subtitle2" sx={{
-                fontWeight: 'bold',
-                color: (ticket.fechaVencimiento.toDate ? ticket.fechaVencimiento.toDate() : new Date(ticket.fechaVencimiento)) < new Date() ? 'error.main' : 'success.main'
-              }}>
-                Tiempo Restante: {(() => {
-                  const vencimiento = ticket.fechaVencimiento.toDate ? ticket.fechaVencimiento.toDate() : new Date(ticket.fechaVencimiento);
-                  const now = new Date();
-                  const diffMs = vencimiento - now;
-
-                  if (diffMs < 0) return "VENCIDO";
-
-                  const diffHrs = Math.floor(diffMs / (1000 * 60 * 60));
-                  const diffMins = Math.floor((diffMs % (1000 * 60 * 60)) / (1000 * 60));
-                  return `${diffHrs}h ${diffMins}m`;
-                })()}
-              </Typography>
-            </>
+             <>
+               <Divider sx={{ my: 1 }} />
+               <Typography variant="subtitle2" color="text.secondary">
+                 Vence: {ticket.fechaVencimiento.toDate ? ticket.fechaVencimiento.toDate().toLocaleString() : 'N/A'}
+               </Typography>
+             </>
           )}
         </Box>
 
-        {/* Sección Actualizar Estado */}
         <Box sx={{ mt: 4 }}>
           <Typography variant="h6">Actualizar Estado</Typography>
           <FormControl sx={{ m: 1, minWidth: 200 }} size="small">
-            <InputLabel id="estado-select-label">Estado</InputLabel>
-            <Select
-              labelId="estado-select-label"
-              id="estado-select"
-              value={estado}
-              label="Estado"
-              onChange={(e) => setEstado(e.target.value)}
-            >
+            <InputLabel>Estado</InputLabel>
+            <Select value={estado} label="Estado" onChange={(e) => setEstado(e.target.value)}>
               <MenuItem value="Abierto">Abierto</MenuItem>
               <MenuItem value="En Progreso">En Progreso</MenuItem>
               <MenuItem value="Cerrado">Cerrado</MenuItem>
             </Select>
           </FormControl>
-          <Button
-            variant="contained"
-            onClick={handleStatusChange}
-            sx={{ m: 1 }}
-          >
-            Guardar Estado
-          </Button>
+          <Button variant="contained" onClick={handleStatusChange} sx={{ m: 1 }}>Guardar Estado</Button>
         </Box>
 
-        {/* Sección Asignar Agente (solo para Admin) */}
         {userRole === 'Admin' && (
           <Box sx={{ mt: 4 }}>
             <Typography variant="h6">Asignar Agente</Typography>
             <FormControl sx={{ m: 1, minWidth: 200 }} size="small">
-              <InputLabel id="agent-select-label">Agente</InputLabel>
-              <Select
-                labelId="agent-select-label"
-                id="agent-select"
-                value={selectedAgent}
-                label="Agente"
-                onChange={(e) => setSelectedAgent(e.target.value)}
-              >
-                <MenuItem value="">
-                  <em>No asignar</em>
-                </MenuItem>
-                {agents.map((agent) => (
-                  <MenuItem key={agent.id} value={agent.id}>
-                    {agent.email}
-                  </MenuItem>
-                ))}
+              <InputLabel>Agente</InputLabel>
+              <Select value={selectedAgent} label="Agente" onChange={(e) => setSelectedAgent(e.target.value)}>
+                <MenuItem value=""><em>No asignar</em></MenuItem>
+                {agents.map((agent) => (<MenuItem key={agent.id} value={agent.id}>{agent.email}</MenuItem>))}
               </Select>
             </FormControl>
-            <Button
-              variant="contained"
-              onClick={handleAssignAgent}
-              sx={{ m: 1 }}
-            >
-              Asignar
-            </Button>
+            <Button variant="contained" onClick={handleAssignAgent} sx={{ m: 1 }}>Asignar</Button>
           </Box>
         )}
       </Paper>
 
-      {/* Sección Comentarios */}
       <Paper sx={{ p: 4, mt: 3 }}>
-        <Typography variant="h5" gutterBottom>
-          Historial / Comentarios
-        </Typography>
-
-        {/* Formulario nuevo comentario */}
+        <Typography variant="h5" gutterBottom>Historial / Comentarios</Typography>
         <Box component="form" onSubmit={handleAddComment} sx={{ mb: 3 }}>
-          <TextField
-            label="Añadir un comentario..."
-            fullWidth
-            multiline
-            rows={3}
-            value={newComment}
-            onChange={(e) => setNewComment(e.target.value)}
-            variant="outlined"
-            disabled={commentLoading}
-          />
-
-          {/* Upload de archivos para comentarios */}
-          <Box sx={{ mt: 2 }}>
-            <Typography variant="subtitle2" gutterBottom>
-              Archivos Adjuntos (Opcional)
-            </Typography>
-            <FileUpload
-              onFilesChange={setSelectedCommentFiles}
-              disabled={commentLoading}
-              maxFiles={3}
-            />
+          <Box sx={{ display: 'flex', justifyContent: 'flex-end', mb: 1 }}>
+            <Button variant="outlined" color="secondary" size="small" onClick={generarSugerenciaIA} disabled={aiLoading || loading}>
+               <span style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+                {aiLoading && <CircularProgress size={16} color="inherit" />}
+                {aiLoading ? "Generando..." : "✨ Sugerir Respuesta con IA"}
+              </span>
+            </Button>
           </Box>
-
-          {/* Barra de progreso */}
-          {commentLoading && uploadProgress > 0 && (
-            <Box sx={{ mt: 2 }}>
-              <Typography variant="caption" color="text.secondary">
-                Subiendo archivos: {Math.round(uploadProgress)}%
-              </Typography>
-              <LinearProgress variant="determinate" value={uploadProgress} />
-            </Box>
-          )}
-
+          <TextField label="Añadir comentario..." fullWidth multiline rows={3} value={newComment} onChange={(e) => setNewComment(e.target.value)} disabled={commentLoading} />
+          <Box sx={{ mt: 2 }}><FileUpload onFilesChange={setSelectedCommentFiles} disabled={commentLoading} maxFiles={3} /></Box>
+          {commentLoading && <LinearProgress variant="determinate" value={uploadProgress} sx={{ mt: 2 }} />}
           {commentError && <Alert severity="error" sx={{ mt: 1 }}>{commentError}</Alert>}
-          <Button
-            type="submit"
-            variant="contained"
-            disabled={commentLoading}
-            sx={{ mt: 2 }}
-          >
-            {commentLoading ? "Enviando..." : "Añadir Comentario"}
-          </Button>
+          <Button type="submit" variant="contained" disabled={commentLoading} sx={{ mt: 2 }}>{commentLoading ? "Enviando..." : "Añadir Comentario"}</Button>
         </Box>
-
         <Divider />
-
-        {/* Lista de comentarios */}
         <List>
-          {comments.length === 0 ? (
-            <Typography sx={{ textAlign: 'center', mt: 2, color: 'text.secondary' }}>
-              No hay comentarios en este ticket aún.
-            </Typography>
-          ) : (
-            comments.map((comment) => (
-              <React.Fragment key={comment.id}>
-                <ListItem alignItems="flex-start" sx={{ flexDirection: 'column', alignItems: 'flex-start' }}>
-                  <ListItemText
-                    primary={<strong>{comment.emailCreador}</strong>}
-                    secondary={
-                      <>
-                        <Typography
-                          sx={{ display: 'block', mb: 1 }}
-                          component="span"
-                          variant="body2"
-                          color="text.primary"
-                        >
-                          {comment.text}
-                        </Typography>
-                        {new Date(comment.creadoEn.seconds * 1000).toLocaleString()}
-                      </>
-                    }
-                  />
-
-                  {/* Archivos adjuntos del comentario */}
-                  {comment.attachments && comment.attachments.length > 0 && (
-                    <Box sx={{ mt: 2, width: '100%' }}>
-                      <FileAttachmentList
-                        attachments={comment.attachments}
-                        title="Archivos"
-                      />
-                    </Box>
-                  )}
-                </ListItem>
-                <Divider variant="inset" component="li" />
-              </React.Fragment>
-            ))
-          )}
+          {comments.map((comment) => (
+             <React.Fragment key={comment.id}>
+               <ListItem alignItems="flex-start" sx={{ flexDirection: 'column' }}>
+                 <ListItemText primary={<strong>{comment.emailCreador}</strong>} secondary={<>{comment.text}<br/><small>{new Date(comment.creadoEn.seconds * 1000).toLocaleString()}</small></>} />
+                 {comment.attachments?.length > 0 && <FileAttachmentList attachments={comment.attachments} title="Archivos" />}
+               </ListItem>
+               <Divider variant="inset" component="li" />
+             </React.Fragment>
+          ))}
         </List>
       </Paper>
-
     </Container>
   );
 };

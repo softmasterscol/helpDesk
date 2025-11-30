@@ -1,3 +1,4 @@
+// src/services/ticketService.js
 import { db, storage } from '../firebaseConfig';
 import {
   collection,
@@ -182,42 +183,46 @@ export const getTicketById = async (ticketId, user) => {
 export const updateTicketStatus = async (ticketId, nuevoEstado, currentUser) => {
   const ticketRef = doc(db, "tickets", ticketId);
   try {
-    // Obtener el ticket actual para notificar
     const ticketSnap = await getDoc(ticketRef);
-    if (!ticketSnap.exists()) {
-      throw new Error("Ticket no encontrado");
-    }
+    if (!ticketSnap.exists()) throw new Error("Ticket no encontrado");
 
     const ticketData = ticketSnap.data();
     const oldStatus = ticketData.estado;
 
-    // Actualizar estado
-    await updateDoc(ticketRef, {
-      estado: nuevoEstado
-    });
+    await updateDoc(ticketRef, { estado: nuevoEstado });
 
-    // Crear notificaciones para el creador y asignado
     const userIds = [ticketData.creadoPor];
     if (ticketData.asignadoA && ticketData.asignadoA !== currentUser?.uid) {
       userIds.push(ticketData.asignadoA);
     }
 
-    // Notificar cambio de estado
     try {
       await notifyStatusChanged(
         { id: ticketId, title: ticketData.title || ticketData.asunto, orgId: ticketData.orgId },
         oldStatus,
         nuevoEstado,
-        userIds.filter(id => id !== currentUser?.uid) // No notificar al que hizo el cambio
+        userIds.filter(id => id !== currentUser?.uid)
       );
     } catch (notifError) {
       console.error("Error al crear notificación:", notifError);
     }
-
-    console.log("Estado del ticket actualizado.");
   } catch (error) {
     console.error("Error al actualizar el estado:", error);
     throw new Error("No se pudo actualizar el ticket.");
+  }
+};
+
+// --- NUEVA: updateTicketSentiment ---
+export const updateTicketSentiment = async (ticketId, sentimiento) => {
+  const ticketRef = doc(db, "tickets", ticketId);
+  try {
+    await updateDoc(ticketRef, {
+      sentimiento: sentimiento // Guardamos 'POSITIVO', 'NEUTRAL' o 'NEGATIVO'
+    });
+    console.log("Sentimiento actualizado en BD:", sentimiento);
+  } catch (error) {
+    console.error("Error al guardar sentimiento:", error);
+    // No lanzamos error para no bloquear la app, es un dato secundario
   }
 };
 
@@ -225,21 +230,16 @@ export const updateTicketStatus = async (ticketId, nuevoEstado, currentUser) => 
 export const assignTicketToAgent = async (ticketId, agentId, agentEmail, currentUser) => {
   const ticketRef = doc(db, "tickets", ticketId);
   try {
-    // Obtener el ticket para notificar
     const ticketSnap = await getDoc(ticketRef);
-    if (!ticketSnap.exists()) {
-      throw new Error("Ticket no encontrado");
-    }
+    if (!ticketSnap.exists()) throw new Error("Ticket no encontrado");
 
     const ticketData = ticketSnap.data();
 
-    // Actualizar asignación
     await updateDoc(ticketRef, {
       asignadoA: agentId,
       asignadoEmail: agentEmail
     });
 
-    // Notificar al agente asignado
     try {
       await notifyTicketAssigned(
         { id: ticketId, title: ticketData.title || ticketData.asunto, orgId: ticketData.orgId, priority: ticketData.prioridad },
@@ -249,8 +249,6 @@ export const assignTicketToAgent = async (ticketId, agentId, agentEmail, current
     } catch (notifError) {
       console.error("Error al crear notificación:", notifError);
     }
-
-    console.log("Ticket asignado al agente.");
   } catch (error) {
     console.error("Error al asignar ticket:", error);
     throw new Error("No se pudo asignar el ticket.");
@@ -259,9 +257,7 @@ export const assignTicketToAgent = async (ticketId, agentId, agentEmail, current
 
 // --- addCommentToTicket ---
 export const addCommentToTicket = async (ticketId, commentText, user, attachments = []) => {
-  if (!user) {
-    throw new Error("Usuario no autenticado.");
-  }
+  if (!user) throw new Error("Usuario no autenticado.");
 
   const newComment = {
     text: commentText,
@@ -272,25 +268,17 @@ export const addCommentToTicket = async (ticketId, commentText, user, attachment
   };
 
   try {
-    // Obtener el ticket para notificar
     const ticketRef = doc(db, "tickets", ticketId);
     const ticketSnap = await getDoc(ticketRef);
 
-    if (!ticketSnap.exists()) {
-      throw new Error("Ticket no encontrado");
-    }
-
+    if (!ticketSnap.exists()) throw new Error("Ticket no encontrado");
     const ticketData = ticketSnap.data();
 
-    // Agregar comentario
     const commentsColRef = collection(db, "tickets", ticketId, "comments");
     const docRef = await addDoc(commentsColRef, newComment);
 
-    // Notificar a participantes del ticket
     const userIds = [ticketData.creadoPor];
-    if (ticketData.asignadoA) {
-      userIds.push(ticketData.asignadoA);
-    }
+    if (ticketData.asignadoA) userIds.push(ticketData.asignadoA);
 
     try {
       await notifyNewComment(
@@ -302,7 +290,6 @@ export const addCommentToTicket = async (ticketId, commentText, user, attachment
       console.error("Error al crear notificación:", notifError);
     }
 
-    console.log("Comentario añadido con ID: ", docRef.id);
     return { id: docRef.id, ...newComment };
   } catch (error) {
     console.error("Error al añadir comentario: ", error);
@@ -315,14 +302,13 @@ export const getCommentsListener = (ticketId, callback) => {
   try {
     const commentsColRef = collection(db, "tickets", ticketId, "comments");
     const q = query(commentsColRef, orderBy("creadoEn", "asc"));
-    const unsubscribe = onSnapshot(q, (querySnapshot) => {
+    return onSnapshot(q, (querySnapshot) => {
       const comments = [];
       querySnapshot.forEach((doc) => {
         comments.push({ id: doc.id, ...doc.data() });
       });
       callback(comments);
     });
-    return unsubscribe;
   } catch (error) {
     console.error("Error al obtener comentarios: ", error);
     callback([]);
@@ -332,10 +318,7 @@ export const getCommentsListener = (ticketId, callback) => {
 
 // --- getAgentsByOrgId ---
 export const getAgentsByOrgId = async (orgId) => {
-  if (!orgId) {
-    throw new Error("No se proporcionó ID de organización.");
-  }
-
+  if (!orgId) throw new Error("No se proporcionó ID de organización.");
   const usersRef = collection(db, "users");
   try {
     const q = query(usersRef, where("orgId", "==", orgId));

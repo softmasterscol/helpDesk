@@ -14,6 +14,7 @@ import Reports from './pages/Reports';
 import KnowledgeBase from './pages/KnowledgeBase';
 import ArticleDetail from './pages/ArticleDetail';
 import ArticleEditor from './pages/ArticleEditor';
+import ProjectMap from './pages/ProjectMap'; // <--- NUEVO IMPORT
 import ProtectedRoute from './components/ProtectedRoute';
 import Layout from './components/Layout';
 
@@ -23,7 +24,6 @@ import { CssBaseline, CircularProgress, Box } from '@mui/material';
 function App() {
   const { currentUser, loading } = useAuth();
 
-  // Muestra 'cargando' mientras Firebase verifica la sesión
   if (loading) {
     return (
       <Box sx={{ display: 'flex', justifyContent: 'center', alignItems: 'center', height: '100vh' }}>
@@ -38,7 +38,7 @@ function App() {
         <CssBaseline />
         <Routes>
 
-          {/* Ruta Raíz: Redirige o muestra Login */}
+          {/* Ruta Raíz */}
           <Route
             path="/"
             element={
@@ -46,7 +46,7 @@ function App() {
             }
           />
 
-          {/* Ruta Dashboard */}
+          {/* Dashboard */}
           <Route
             path="/dashboard"
             element={
@@ -58,7 +58,20 @@ function App() {
             }
           />
 
-          {/* Ruta Detalle Ticket */}
+          {/* --- NUEVA RUTA: MAPA DE RED --- */}
+          <Route
+            path="/mapa"
+            element={
+              <ProtectedRoute>
+                <Layout>
+                  <ProjectMap />
+                </Layout>
+              </ProtectedRoute>
+            }
+          />
+          {/* ------------------------------ */}
+
+          {/* Tickets */}
           <Route
             path="/tickets/:ticketId"
             element={
@@ -70,7 +83,7 @@ function App() {
             }
           />
 
-          {/* Ruta Configuración */}
+          {/* Configuración */}
           <Route
             path="/settings"
             element={
@@ -82,7 +95,7 @@ function App() {
             }
           />
 
-          {/* Ruta Perfil */}
+          {/* Perfil */}
           <Route
             path="/profile"
             element={
@@ -94,7 +107,7 @@ function App() {
             }
           />
 
-          {/* Ruta Reportes */}
+          {/* Reportes */}
           <Route
             path="/reports"
             element={
@@ -106,7 +119,7 @@ function App() {
             }
           />
 
-          {/* --- RUTAS KNOWLEDGE BASE --- */}
+          {/* Knowledge Base */}
           <Route
             path="/kb"
             element={
@@ -148,7 +161,7 @@ function App() {
             }
           />
 
-          {/* Cualquier otra ruta, redirige a la raíz */}
+          {/* 404 */}
           <Route path="*" element={<Navigate to="/" />} />
 
         </Routes>

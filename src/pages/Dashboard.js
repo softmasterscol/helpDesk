@@ -10,6 +10,7 @@ import TicketList from '../components/TicketList';
 import StatCard from '../components/StatCard';
 import TicketStatusChart from '../components/TicketStatusChart';
 import TicketCategoryChart from '../components/TicketCategoryChart';
+import SentimentChart from '../components/SentimentChart'; // <--- NUEVO IMPORT
 import FileUpload from '../components/FileUpload';
 import Pagination from '../components/Pagination';
 
@@ -72,12 +73,19 @@ const Dashboard = () => {
     const [page, setPage] = useState(0);
     const [rowsPerPage, setRowsPerPage] = useState(25);
 
-    // Cálculo de Estadísticas
+    // Cálculo de Estadísticas Generales
     const stats = {
         abiertos: tickets.filter(t => t.estado === 'Abierto').length,
         enProgreso: tickets.filter(t => t.estado === 'En Progreso').length,
         cerrados: tickets.filter(t => t.estado === 'Cerrado').length,
         total: tickets.length
+    };
+
+    // Cálculo de Estadísticas de Sentimiento (IA)
+    const sentimentStats = {
+        negativo: tickets.filter(t => t.sentimiento === 'NEGATIVO').length,
+        neutral: tickets.filter(t => t.sentimiento === 'NEUTRAL').length,
+        positivo: tickets.filter(t => t.sentimiento === 'POSITIVO').length
     };
 
     // Funciones del Modal
@@ -405,7 +413,7 @@ const Dashboard = () => {
                     </Paper>
                 </Box>
 
-                {/* Estadísticas */}
+                {/* Estadísticas Rápidas */}
                 <Grid container spacing={3} sx={{ mb: 4 }}>
                     <Grid item xs={12} sm={6} md={3}>
                         <StatCard title="Total Tickets" value={stats.total} color="primary.main" />
@@ -421,12 +429,30 @@ const Dashboard = () => {
                     </Grid>
                 </Grid>
 
-                {/* Gráficos */}
+                {/* Sección de Gráficos */}
+                <Typography variant="h5" gutterBottom sx={{ mb: 3 }}>
+                    Métricas y Reportes
+                </Typography>
+                
                 <Grid container spacing={3} sx={{ mb: 4 }}>
-                    <Grid item xs={12} md={6}>
+                    {/* Gráfico de Sentimientos (NUEVO) */}
+                    <Grid item xs={12} md={4}>
+                        <SentimentChart 
+                            sentimentData={[
+                                sentimentStats.negativo, // Rojo
+                                sentimentStats.neutral,  // Gris
+                                sentimentStats.positivo  // Verde
+                            ]} 
+                        />
+                    </Grid>
+
+                    {/* Gráfico de Estados */}
+                    <Grid item xs={12} md={4}>
                         <TicketStatusChart chartData={[stats.abiertos, stats.enProgreso, stats.cerrados]} />
                     </Grid>
-                    <Grid item xs={12} md={6}>
+
+                    {/* Gráfico de Categorías */}
+                    <Grid item xs={12} md={4}>
                         <TicketCategoryChart tickets={tickets} categories={orgData?.categories || []} />
                     </Grid>
                 </Grid>
@@ -453,7 +479,7 @@ const Dashboard = () => {
                 </Grid>
             </Container>
 
-            {/* Modal de Nuevo Ticket (con Archivos Adjuntos) */}
+            {/* Modal de Nuevo Ticket */}
             <Modal
                 open={open}
                 onClose={handleClose}
